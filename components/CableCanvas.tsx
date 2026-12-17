@@ -4,31 +4,20 @@ import { useState, useEffect, useRef } from "react";
 
 type Relationship = { a_id: string; b_id: string };
 
-const BASE_SIZE = 120;
-const BASE_GAP = 24;
-
 export default function CableCanvas({
   initialRows,
 }: {
   initialRows: Relationship[];
 }) {
-  const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [zoom, setZoom] = useState(1);
-  const [panStart, setPanStart] = useState<{
-    x: number;
-    y: number;
-    originX: number;
-    originY: number;
-  } | null>(null);
-
+  const [view, setView] = useState({ x: 0, y: 0, zoom: 1 });
   const containerRef = useRef<HTMLDivElement>(null);
+  const dragging = useRef(false);
 
-  // Deduplicated list of all entities from the relationships table
   const entities = Array.from(
     new Set(initialRows.flatMap((r) => [r.a_id, r.b_id]))
   );
 
-  // Infinite zoom anchored at the cursor (prevents browser zoom & scrollbars)
+  // Infinite zoom anchored at the cursor
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -39,13 +28,13 @@ export default function CableCanvas({
       const cy = e.clientY - window.innerHeight / 2;
       const factor = e.deltaY < 0 ? 1.08 : 1 / 1.08;
 
-      setZoom((z) => {
-        const nextZ = z * factor;
-        setPan((p) => ({
-          x: cx - ((cx - p.x) / z) * nextZ,
-          y: cy - ((cy - p.y) / z) * nextZ,
-        }));
-        return nextZ;
+      setView((v) => {
+        const zoom = v.zoom * factor;
+        return {
+          x: cx - ((cx - v.x) / v.zoom) * zoom,
+          y: cy - ((cy - v.y) / v.zoom) * zoom,
+          zoom,
+        };
       });
     }
 
@@ -53,56 +42,37 @@ export default function CableCanvas({
     return () => el.removeEventListener("wheel", handleWheel);
   }, []);
 
-  const totalWidth =
-    entities.length * BASE_SIZE + Math.max(0, entities.length - 1) * BASE_GAP;
-
   return (
     <main
       ref={containerRef}
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId);
-        setPanStart({
-          x: e.clientX,
-          y: e.clientY,
-          originX: pan.x,
-          originY: pan.y,
-        });
+        dragging.current = true;
       }}
       onPointerMove={(e) => {
-        if (!panStart) return;
-        setPan({
-          x: panStart.originX + (e.clientX - panStart.x),
-          y: panStart.originY + (e.clientY - panStart.y),
-        });
+        if (!dragging.current) return;
+        setView((v) => ({ ...v, x: v.x + e.movementX, y: v.y + e.movementY }));
       }}
-      onPointerUp={() => setPanStart(null)}
-      className="relative h-screen w-screen overflow-hidden bg-[#f7f7f5] select-none touch-none"
+      onPointerUp={() => {
+        dragging.current = false;
+      }}
+      className="flex h-screen w-screen items-center justify-center overflow-hidden bg-[#f7f7f5] select-none touch-none"
     >
-      {entities.map((id, i) => {
-        const worldX = i * (BASE_SIZE + BASE_GAP) - totalWidth / 2;
-        const worldY = -BASE_SIZE / 2;
-        const size = BASE_SIZE * zoom;
-        const left = window.innerWidth / 2 + worldX * zoom + pan.x;
-        const top = window.innerHeight / 2 + worldY * zoom + pan.y;
-
-        return (
+      <div
+        style={{
+          transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`,
+        }}
+        className="pointer-events-none flex items-center justify-center gap-6"
+      >
+        {entities.map((id) => (
           <div
             key={id}
-            style={{
-              left,
-              top,
-              width: size,
-              height: size,
-              borderRadius: "9999px",
-            }}
-            className="pointer-events-none fixed flex items-center justify-center border border-[#1a1a1a]"
+            className="flex h-[120px] w-[120px] items-center justify-center rounded-full border border-[#1a1a1a]"
           >
-            <span className="text-[13px] leading-none text-[#1a1a1a]">
-              {id}
-            </span>
+            <span className="text-[14px] text-[#1a1a1a]">{id}</span>
           </div>
-        );
-      })}
+        ))}
+      </div>
     </main>
   );
 }
