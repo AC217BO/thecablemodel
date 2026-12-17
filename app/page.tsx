@@ -1,21 +1,40 @@
+import { Suspense } from "react";
 import { createClient } from "@/lib/supabase/server";
 
-export default async function Home() {
+async function UniverseEntities() {
   const supabase = await createClient();
 
   const { data } = await supabase
     .from("relationships")
-    .select("id")
-    .eq("id", "universe")
-    .single();
+    .select("a_id, b_id")
+    .or("a_id.eq.universe,b_id.eq.universe");
+
+  if (!data || data.length === 0) return null;
+
+  const entityIds = Array.from(
+    new Set(data.flatMap((row) => [row.a_id, row.b_id]))
+  );
 
   return (
-    <main className="flex h-screen w-screen items-center justify-center bg-[#f7f7f5]">
-      {data && (
-        <div className="flex h-[120px] w-[120px] items-center justify-center rounded-full border border-[#1a1a1a] text-[14px] text-[#1a1a1a]">
-          {data.id}
+    <>
+      {entityIds.map((id) => (
+        <div
+          key={id}
+          className="flex h-[120px] w-[120px] items-center justify-center rounded-full border border-[#1a1a1a] text-[14px] text-[#1a1a1a]"
+        >
+          {id}
         </div>
-      )}
+      ))}
+    </>
+  );
+}
+
+export default function Home() {
+  return (
+    <main className="flex h-screen w-screen flex-wrap items-center justify-center gap-6 bg-[#f7f7f5]">
+      <Suspense fallback={null}>
+        <UniverseEntities />
+      </Suspense>
     </main>
   );
 }
