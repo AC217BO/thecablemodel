@@ -165,6 +165,7 @@ export default function CableCanvas({
   function handlePointerUp() {
     if (!drag) return;
 
+    // Dropping an entity near the edge sends it to its max-zoom backdrop state
     if (drag.kind === "entity" && drag.nearEdge && !layers.includes(drag.id)) {
       setLayers((prev) => [...prev, drag.id]);
     } else if (drag.kind === "layer" && drag.insideCanvas) {
@@ -182,36 +183,36 @@ export default function CableCanvas({
       onPointerUp={handlePointerUp}
       className="relative h-screen w-screen overflow-hidden bg-[#f7f7f5] select-none touch-none"
     >
-      {/* 1. Backdrop entities */}
-      {layers.map((layer, index) => {
-        const sizeVmin = 135 - index * 12;
-        return (
-          <div key={layer}>
-            <div
-              style={{
-                width: `${sizeVmin}vmin`,
-                height: `${sizeVmin}vmin`,
-                borderRadius: "9999px",
-                left: "50%",
-                top: "50%",
-                transform: "translate(-50%, -50%)",
-              }}
-              className={`pointer-events-none absolute ${ENTITY_BOUNDARY}`}
-            />
-            <div
+      {/* 1. Max-zoom backdrop entities (cover the entire screen) */}
+      {layers.map((layer) => (
+        <div
+          key={layer}
+          style={{
+            width: "150vmax",
+            height: "150vmax",
+            borderRadius: "9999px",
+            left: "50%",
+            top: "50%",
+            transform: "translate(-50%, -50%)",
+          }}
+          className={`pointer-events-none absolute ${ENTITY_BOUNDARY}`}
+        />
+      ))}
+
+      {/* Caught names row: centered at the top edge, new layers appear to the right */}
+      {layers.length > 0 && (
+        <div className="pointer-events-none fixed top-2 left-1/2 z-40 flex -translate-x-1/2 items-center gap-4">
+          {layers.map((layer) => (
+            <span
+              key={layer}
               onPointerDown={(e) => handleLayerPointerDown(layer, e)}
-              style={{
-                top: `${8 + index * 20}px`,
-                left: "50%",
-                transform: "translateX(-50%)",
-              }}
-              className={`pointer-events-auto fixed ${ENTITY_NAME}`}
+              className={`pointer-events-auto ${ENTITY_NAME}`}
             >
               {layer}
-            </div>
-          </div>
-        );
-      })}
+            </span>
+          ))}
+        </div>
+      )}
 
       {/* 2. Entities in space */}
       <div
@@ -237,7 +238,7 @@ export default function CableCanvas({
         ))}
       </div>
 
-      {/* 3. Dragged entity (exact same styling as any entity) */}
+      {/* 3. Dragged entity */}
       {(drag?.kind === "entity" || drag?.kind === "layer") && (
         <div
           style={{
