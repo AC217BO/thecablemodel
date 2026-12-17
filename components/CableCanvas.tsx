@@ -72,12 +72,20 @@ export default function CableCanvas({
   }, []);
 
   // --- INTERSECTION FILTER ---
-  // Shows only entities that:
+  // If there are NO active backdrop layers, nothing is filtered so EVERY entity in `rows` is shown.
+  // Otherwise, show only entities that:
   // 1. Appear in at least one NON-self-referential relationship (a_id !== b_id)
   // 2. Have a relationship with EVERY entity currently in `layers`
   // 3. Are not already sitting in the backdrop stack itself
   const visibleEntities = (() => {
-    if (layers.length === 0) return [];
+    if (layers.length === 0) {
+      const all = new Set<string>();
+      for (const r of rows) {
+        all.add(r.a_id);
+        all.add(r.b_id);
+      }
+      return Array.from(all);
+    }
 
     const sets: Set<string>[] = layers.map((layer) => {
       const connected = new Set<string>();
@@ -96,6 +104,7 @@ export default function CableCanvas({
       (id) => !layers.includes(id) && sets.every((s) => s.has(id))
     );
   })();
+
 
   const edge = 60;
 
