@@ -11,25 +11,24 @@ type DragState =
   | { kind: "pan"; startX: number; startY: number; originX: number; originY: number }
   | null;
 
+// --- SHARED ENTITY RULES ---
+const ENTITY_BOUNDARY_CLASS = "border border-[#1a1a1a]";
+const ENTITY_NAME_CLASS = "text-[13px] leading-none text-[#1a1a1a]";
+
 export default function CableCanvas({
   initialRows,
 }: {
   initialRows: Relationship[];
 }) {
-  // Ordered stack of active backdrop entities (first item = outermost frame).
   const [layers, setLayers] = useState<string[]>(["universe"]);
   const [rows, setRows] = useState<Relationship[]>(initialRows);
 
-  // Map-like camera state (pan offset + zoom scale).
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
-
-  // Single unified drag state for moving entities, pulling layers back in, or panning the map.
   const [drag, setDrag] = useState<DragState>(null);
 
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Refresh relationships whenever the backdrop stack changes.
   useEffect(() => {
     const supabase = createClient();
     async function load() {
@@ -41,24 +40,21 @@ export default function CableCanvas({
     load();
   }, [layers]);
 
-  // Prevent browser-level zoom/scrollbars when scrolling or trackpad-pinching on the canvas.
+  // Prevent browser-level zoom/scrollbars when scrolling or pinching
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
 
     function handleWheel(e: WheelEvent) {
-      e.preventDefault(); // Stops the browser page from zooming or scrolling
+      e.preventDefault();
 
       const rect = el!.getBoundingClientRect();
       const cursorX = e.clientX - rect.left;
       const cursorY = e.clientY - rect.top;
-
-      // Smooth zoom factor (works for both mouse wheel and trackpad pinch)
       const zoomFactor = e.deltaY < 0 ? 1.08 : 1 / 1.08;
 
       setZoom((prevZoom) => {
         const nextZoom = Math.min(Math.max(prevZoom * zoomFactor, 0.1), 10);
-        // Adjust pan so zooming stays anchored right under your cursor
         setPan((prevPan) => ({
           x: cursorX - ((cursorX - prevPan.x) / prevZoom) * nextZoom,
           y: cursorY - ((cursorY - prevPan.y) / prevZoom) * nextZoom,
@@ -71,12 +67,8 @@ export default function CableCanvas({
     return () => el.removeEventListener("wheel", handleWheel);
   }, []);
 
-  // --- INTERSECTION FILTER ---
-  // If there are NO active backdrop layers, nothing is filtered so EVERY entity in `rows` is shown.
-  // Otherwise, show only entities that:
-  // 1. Appear in at least one NON-self-referential relationship (a_id !== b_id)
-  // 2. Have a relationship with EVERY entity currently in `layers`
-  // 3. Are not already sitting in the backdrop stack itself
+  // Empty backdrop = show everything; otherwise show only distinct entities
+  // connected to every active backdrop layer (excluding the layers themselves).
   const visibleEntities = (() => {
     if (layers.length === 0) {
       const all = new Set<string>();
@@ -90,7 +82,7 @@ export default function CableCanvas({
     const sets: Set<string>[] = layers.map((layer) => {
       const connected = new Set<string>();
       for (const r of rows) {
-        if (r.a_id === r.b_id) continue; // Ignore self-referential rows
+        if (r.a_id === r.b_id) continue;
         if (r.a_id === layer) connected.add(r.b_id);
         if (r.b_id === layer) connected.add(r.a_id);
       }
@@ -105,12 +97,8 @@ export default function CableCanvas({
     );
   })();
 
-
   const edge = 60;
 
-  // --- POINTER HANDLERS ---
-
-  // Pan the map when dragging on the empty background.
   function handleBackgroundPointerDown(e: React.PointerEvent) {
     if (e.target !== e.currentTarget) return;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -123,7 +111,6 @@ export default function CableCanvas({
     });
   }
 
-  // Grab an entity circle to drag it to the edge.
   function handleEntityPointerDown(id: string, e: React.PointerEvent) {
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -136,7 +123,6 @@ export default function CableCanvas({
     });
   }
 
-  // Grab a backdrop layer label (top-left) to drag it back into the canvas.
   function handleLayerPointerDown(id: string, e: React.PointerEvent) {
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -198,29 +184,34 @@ export default function CableCanvas({
       onPointerUp={handlePointerUp}
       className="relative h-screen w-screen overflow-hidden bg-[#f7f7f5] select-none touch-none"
     >
-      {/* --- 1. ORDERED BACKDROP ENTITY FRAMES --- */}
+      {/* --- 1. ZOOMED-IN BACKDROP ENTITIES --- */}
       {layers.map((layer, index) => {
-        const inset = index * 14;
-        const isDraggingThisLayer = drag?.kind === "layer" && drag.id === layer;
-        const highlightForAdd =
-          drag?.kind === "entity" &&
-          drag.nearEdge &&
-          index === layers.length - 1;
-
+        // Each deeper layer zooms slightly further in so boundaries remain concentric
+        const sizeVmin = 135 - index * 12;
         return (
-          <div
-            key={layer}
-            style={{ inset: `${inset}px` }}
-            className={`pointer-events-none absolute border transition-colors ${
-              highlightForAdd ? "border-[#1a1a1a]" : "border-[#1a1a1a]/25"
-            }`}
-          >
-            {/* Top-left draggable entity handle */}
+          <div key={layer}>
+            {/* The zoomed-in entity circle itself */}
+            <div
+              style={{
+                width: `${sizeVmin}vmin`,
+                height: `${sizeVmin}vmin`,
+                borderRadius: "9999px",
+                left: "50%",
+                top: "50%",
+                transform: "translate(-50%, -50%)",
+              }}
+              className={`pointer-events-none absolute ${ENTITY_BOUNDARY_CLASS}`}
+            />
+
+            {/* Name caught/clamped at the top-center edge of the canvas */}
             <div
               onPointerDown={(e) => handleLayerPointerDown(layer, e)}
-              className={`pointer-events-auto absolute top-1 left-2 cursor-grab bg-[#f7f7f5] px-1 text-[11px] text-[#1a1a1a]/75 active:cursor-grabbing ${
-                isDraggingThisLayer ? "opacity-30" : "hover:text-[#1a1a1a]"
-              }`}
+              style={{
+                top: `${8 + index * 20}px`,
+                left: "50%",
+                transform: "translateX(-50%)",
+              }}
+              className={`pointer-events-auto fixed cursor-grab active:cursor-grabbing ${ENTITY_NAME_CLASS}`}
             >
               {layer}
             </div>
@@ -228,7 +219,7 @@ export default function CableCanvas({
         );
       })}
 
-      {/* --- 2. PAN/ZOOM MAP WORLD --- */}
+      {/* --- 2. VISIBLE ENTITIES IN SPACE --- */}
       <div
         style={{
           transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
@@ -242,17 +233,19 @@ export default function CableCanvas({
             <div
               key={id}
               onPointerDown={(e) => handleEntityPointerDown(id, e)}
-              className={`pointer-events-auto flex h-[120px] w-[120px] cursor-grab items-center justify-center rounded-full border border-[#1a1a1a] text-[14px] text-[#1a1a1a] active:cursor-grabbing ${
-                isBeingDragged ? "opacity-0" : ""
-              }`}
+              style={{
+                borderRadius: "9999px",
+                ...(isBeingDragged ? { opacity: 0 } : {}),
+              }}
+              className={`pointer-events-auto flex h-[120px] w-[120px] cursor-grab justify-center pt-2 active:cursor-grabbing ${ENTITY_BOUNDARY_CLASS}`}
             >
-              {id}
+              <span className={ENTITY_NAME_CLASS}>{id}</span>
             </div>
           );
         })}
       </div>
 
-      {/* --- 3. FLOATING DRAG PREVIEW (for either an entity or a layer pulled back in) --- */}
+      {/* --- 3. DRAGGED ENTITY --- */}
       {(drag?.kind === "entity" || drag?.kind === "layer") && (
         <div
           style={{
@@ -260,10 +253,11 @@ export default function CableCanvas({
             left: drag.x - 60,
             top: drag.y - 60,
             zIndex: 50,
+            borderRadius: "9999px",
           }}
-          className="pointer-events-none flex h-[120px] w-[120px] items-center justify-center rounded-full border border-[#1a1a1a] bg-[#f7f7f5]/80 text-[14px] text-[#1a1a1a]"
+          className={`pointer-events-none flex h-[120px] w-[120px] justify-center pt-2 ${ENTITY_BOUNDARY_CLASS}`}
         >
-          {drag.id}
+          <span className={ENTITY_NAME_CLASS}>{drag.id}</span>
         </div>
       )}
     </main>
