@@ -1,18 +1,14 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { createClient } from "@/lib/supabase/client";
 
 type Relationship = { a_id: string; b_id: string };
 
-type DragState =
-  | { kind: "entity"; id: string; x: number; y: number; nearEdge: boolean }
-  | { kind: "layer"; id: string; x: number; y: number; insideCanvas: boolean }
-  | { kind: "pan"; startX: number; startY: number; originX: number; originY: number }
-  | null;
-
 const ENTITY_BOUNDARY = "border border-[#1a1a1a]";
 const ENTITY_NAME = "text-[13px] leading-none text-[#1a1a1a]";
+const BASE_SIZE = 120;
+const BASE_GAP = 24;
+const TOP_PADDING = 8;
 
 export default function CableCanvas({
   initialRows,
@@ -20,24 +16,21 @@ export default function CableCanvas({
   initialRows: Relationship[];
 }) {
   const [layers, setLayers] = useState<string[]>(["universe"]);
-  const [rows, setRows] = useState<Relationship[]>(initialRows);
-
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
-  const [drag, setDrag] = useState<DragState>(null);
+
+  // Just two simple states: panning the canvas, or dragging an entity's name.
+  const [panStart, setPanStart] = useState<{
+    x: number;
+    y: number;
+    originX: number;
+    originY: number;
+  } | null>(null);
+  const [drag, setDrag] = useState<{ id: string; x: number; y: number } | null>(
+    null
+  );
 
   const containerRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const supabase = createClient();
-    async function load() {
-      const { data } = await supabase
-        .from("relationships")
-        .select("a_id, b_id");
-      if (data) setRows(data);
-    }
-    load();
-  }, [layers]);
 
   // Infinite zoom anchored at cursor, blocking browser zoom/scrollbars
   useEffect(() => {
@@ -46,19 +39,18 @@ export default function CableCanvas({
 
     function handleWheel(e: WheelEvent) {
       e.preventDefault();
-
       const rect = el!.getBoundingClientRect();
-      const cursorX = e.clientX - rect.left;
-      const cursorY = e.clientY - rect.top;
-      const zoomFactor = e.deltaY < 0 ? 1.08 : 1 / 1.08;
+      const cx = e.clientX - rect.left;
+      const cy = e.clientY - rect.top;
+      const factor = e.deltaY < 0 ? 1.08 : 1 / 1.08;
 
-      setZoom((prevZoom) => {
-        const nextZoom = prevZoom * zoomFactor;
-        setPan((prevPan) => ({
-          x: cursorX - ((cursorX - prevPan.x) / prevZoom) * nextZoom,
-          y: cursorY - ((cursorY - prevPan.y) / prevZoom) * nextZoom,
+      setZoom((z) => {
+        const nextZ = z * factor;
+        setPan((p) => ({
+          x: cx - ((cx - p.x) / z) * nextZ,
+          y: cy - ((cy - p.y) / z) * nextZ,
         }));
-        return nextZoom;
+        return nextZ;
       });
     }
 
@@ -70,17 +62,12 @@ export default function CableCanvas({
   // connected to every active layer (excluding the layers themselves).
   const visibleEntities = (() => {
     if (layers.length === 0) {
-      const all = new Set<string>();
-      for (const r of rows) {
-        all.add(r.a_id);
-        all.add(r.b_id);
-      }
-      return Array.from(all);
+      return Array.from(new Set(initialRows.flatMap((r) => [r.a_id, r.b_id])));
     }
 
-    const sets: Set<string>[] = layers.map((layer) => {
+    const sets = layers.map((layer) => {
       const connected = new Set<string>();
-      for (const r of rows) {
+      for (const r of initialRows) {
         if (r.a_id === r.b_id) continue;
         if (r.a_id === layer) connected.add(r.b_id);
         if (r.b_id === layer) connected.add(r.a_id);
@@ -90,100 +77,82 @@ export default function CableCanvas({
 
     const first = sets[0];
     if (!first) return [];
-
     return Array.from(first).filter(
       (id) => !layers.includes(id) && sets.every((s) => s.has(id))
     );
   })();
 
-  const edge = 60;
+  // Position every visible entity using zoom/pan so text stays capped at 13px
+  const totalWidth =
+    visibleEntities.length * BASE_SIZE +
+    Math.max(0, visibleEntities.length - 1) * BASE_GAP;
 
-  function handlePanPointerDown(e: React.PointerEvent) {
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setDrag({
-      kind: "pan",
-      startX: e.clientX,
-      startY: e.clientY,
-      originX: pan.x,
-      originY: pan.y,
-    });
-  }
+  const entities = visibleEntities.map((id, i) => {
+    const worldX = i * (BASE_SIZE + BASE_GAP) - totalWidth / 2;
+    const worldY = -BASE_SIZE / 2;
+    const size = BASE_SIZE * zoom;
+    const left = window.innerWidth / 2 + worldX * zoom + pan.x;
+    const top = window.innerHeight / 2 + worldY * zoom + pan.y;
+    const isCaught = top <= TOP_PADDING;
+    return { id, left, top, size, isCaught };
+  });
 
-  function handleEntityNamePointerDown(id: string, e: React.PointerEvent) {
-    e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setDrag({
-      kind: "entity",
-      id,
-      x: e.clientX,
-      y: e.clientY,
-      nearEdge: false,
-    });
-  }
+  // Top-center caught row = backdrop layers + any zoomed entity whose top edge hit the top
+  const caughtNames = [
+    ...layers,
+    ...entities.filter((e) => e.isCaught).map((e) => e.id),
+  ];
 
-  function handleLayerPointerDown(id: string, e: React.PointerEvent) {
-    e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setDrag({
-      kind: "layer",
-      id,
-      x: e.clientX,
-      y: e.clientY,
-      insideCanvas: false,
-    });
+  function isNearEdge(x: number, y: number) {
+    const edge = 60;
+    return (
+      x < edge ||
+      x > window.innerWidth - edge ||
+      y < edge ||
+      y > window.innerHeight - edge
+    );
   }
 
   function handlePointerMove(e: React.PointerEvent) {
-    if (!drag) return;
-
-    if (drag.kind === "pan") {
+    if (panStart) {
       setPan({
-        x: drag.originX + (e.clientX - drag.startX),
-        y: drag.originY + (e.clientY - drag.startY),
+        x: panStart.originX + (e.clientX - panStart.x),
+        y: panStart.originY + (e.clientY - panStart.y),
       });
-      return;
-    }
-
-    const isNearEdge =
-      e.clientX < edge ||
-      e.clientX > window.innerWidth - edge ||
-      e.clientY < edge ||
-      e.clientY > window.innerHeight - edge;
-
-    if (drag.kind === "entity") {
-      setDrag({ ...drag, x: e.clientX, y: e.clientY, nearEdge: isNearEdge });
-    } else if (drag.kind === "layer") {
-      setDrag({
-        ...drag,
-        x: e.clientX,
-        y: e.clientY,
-        insideCanvas: !isNearEdge,
-      });
+    } else if (drag) {
+      setDrag({ id: drag.id, x: e.clientX, y: e.clientY });
     }
   }
 
   function handlePointerUp() {
-    if (!drag) return;
+    if (drag) {
+      const near = isNearEdge(drag.x, drag.y);
+      const isLayer = layers.includes(drag.id);
 
-    // Dropping an entity near the edge sends it to its max-zoom backdrop state
-    if (drag.kind === "entity" && drag.nearEdge && !layers.includes(drag.id)) {
-      setLayers((prev) => [...prev, drag.id]);
-    } else if (drag.kind === "layer" && drag.insideCanvas) {
-      setLayers((prev) => prev.filter((l) => l !== drag.id));
+      if (near && !isLayer) setLayers((prev) => [...prev, drag.id]);
+      if (!near && isLayer) setLayers((prev) => prev.filter((l) => l !== drag.id));
     }
-
+    setPanStart(null);
     setDrag(null);
   }
 
   return (
     <main
       ref={containerRef}
-      onPointerDown={handlePanPointerDown}
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        setPanStart({
+          x: e.clientX,
+          y: e.clientY,
+          originX: pan.x,
+          originY: pan.y,
+        });
+      }}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       className="relative h-screen w-screen overflow-hidden bg-[#f7f7f5] select-none touch-none"
     >
-      {/* 1. Max-zoom backdrop entities (cover the entire screen) */}
+      {/* 1. Max-zoom backdrop circles */}
       {layers.map((layer) => (
         <div
           key={layer}
@@ -199,47 +168,55 @@ export default function CableCanvas({
         />
       ))}
 
-      {/* Caught names row: centered at the top edge, new layers appear to the right */}
-      {layers.length > 0 && (
+      {/* 2. Top-center row of caught names */}
+      {caughtNames.length > 0 && (
         <div className="pointer-events-none fixed top-2 left-1/2 z-40 flex -translate-x-1/2 items-center gap-4">
-          {layers.map((layer) => (
+          {caughtNames.map((id) => (
             <span
-              key={layer}
-              onPointerDown={(e) => handleLayerPointerDown(layer, e)}
+              key={id}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                setDrag({ id, x: e.clientX, y: e.clientY });
+              }}
               className={`pointer-events-auto ${ENTITY_NAME}`}
             >
-              {layer}
+              {id}
             </span>
           ))}
         </div>
       )}
 
-      {/* 2. Entities in space */}
-      <div
-        style={{
-          transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-          transformOrigin: "0 0",
-        }}
-        className="pointer-events-none flex h-full w-full flex-wrap items-center justify-center gap-6"
-      >
-        {visibleEntities.map((id) => (
-          <div
-            key={id}
-            style={{ borderRadius: "9999px" }}
-            className={`pointer-events-none flex h-[120px] w-[120px] justify-center pt-2 ${ENTITY_BOUNDARY}`}
-          >
+      {/* 3. Entity circles */}
+      {entities.map((e) => (
+        <div
+          key={e.id}
+          style={{
+            left: e.left,
+            top: e.top,
+            width: e.size,
+            height: e.size,
+            borderRadius: "9999px",
+          }}
+          className={`pointer-events-none fixed flex justify-center pt-2 ${ENTITY_BOUNDARY}`}
+        >
+          {!e.isCaught && (
             <span
-              onPointerDown={(e) => handleEntityNamePointerDown(id, e)}
+              onPointerDown={(ev) => {
+                ev.stopPropagation();
+                ev.currentTarget.setPointerCapture(ev.pointerId);
+                setDrag({ id: e.id, x: ev.clientX, y: ev.clientY });
+              }}
               className={`pointer-events-auto h-fit ${ENTITY_NAME}`}
             >
-              {id}
+              {e.id}
             </span>
-          </div>
-        ))}
-      </div>
+          )}
+        </div>
+      ))}
 
-      {/* 3. Dragged entity */}
-      {(drag?.kind === "entity" || drag?.kind === "layer") && (
+      {/* 4. Dragged entity */}
+      {drag && (
         <div
           style={{
             position: "fixed",
