@@ -11,9 +11,8 @@ type DragState =
   | { kind: "pan"; startX: number; startY: number; originX: number; originY: number }
   | null;
 
-// --- SHARED ENTITY RULES ---
-const ENTITY_BOUNDARY_CLASS = "border border-[#1a1a1a]";
-const ENTITY_NAME_CLASS = "text-[13px] leading-none text-[#1a1a1a]";
+const ENTITY_BOUNDARY = "border border-[#1a1a1a]";
+const ENTITY_NAME = "text-[13px] leading-none text-[#1a1a1a]";
 
 export default function CableCanvas({
   initialRows,
@@ -40,7 +39,7 @@ export default function CableCanvas({
     load();
   }, [layers]);
 
-  // Prevent browser-level zoom/scrollbars when scrolling or pinching
+  // Infinite zoom anchored at cursor, blocking browser zoom/scrollbars
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -54,7 +53,7 @@ export default function CableCanvas({
       const zoomFactor = e.deltaY < 0 ? 1.08 : 1 / 1.08;
 
       setZoom((prevZoom) => {
-        const nextZoom = Math.min(Math.max(prevZoom * zoomFactor, 0.1), 10);
+        const nextZoom = prevZoom * zoomFactor;
         setPan((prevPan) => ({
           x: cursorX - ((cursorX - prevPan.x) / prevZoom) * nextZoom,
           y: cursorY - ((cursorY - prevPan.y) / prevZoom) * nextZoom,
@@ -67,8 +66,8 @@ export default function CableCanvas({
     return () => el.removeEventListener("wheel", handleWheel);
   }, []);
 
-  // Empty backdrop = show everything; otherwise show only distinct entities
-  // connected to every active backdrop layer (excluding the layers themselves).
+  // Empty backdrop = show all entities; otherwise show only distinct entities
+  // connected to every active layer (excluding the layers themselves).
   const visibleEntities = (() => {
     if (layers.length === 0) {
       const all = new Set<string>();
@@ -99,8 +98,7 @@ export default function CableCanvas({
 
   const edge = 60;
 
-  function handleBackgroundPointerDown(e: React.PointerEvent) {
-    if (e.target !== e.currentTarget) return;
+  function handlePanPointerDown(e: React.PointerEvent) {
     e.currentTarget.setPointerCapture(e.pointerId);
     setDrag({
       kind: "pan",
@@ -111,7 +109,7 @@ export default function CableCanvas({
     });
   }
 
-  function handleEntityPointerDown(id: string, e: React.PointerEvent) {
+  function handleEntityNamePointerDown(id: string, e: React.PointerEvent) {
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
     setDrag({
@@ -179,18 +177,16 @@ export default function CableCanvas({
   return (
     <main
       ref={containerRef}
-      onPointerDown={handleBackgroundPointerDown}
+      onPointerDown={handlePanPointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       className="relative h-screen w-screen overflow-hidden bg-[#f7f7f5] select-none touch-none"
     >
-      {/* --- 1. ZOOMED-IN BACKDROP ENTITIES --- */}
+      {/* 1. Backdrop entities */}
       {layers.map((layer, index) => {
-        // Each deeper layer zooms slightly further in so boundaries remain concentric
         const sizeVmin = 135 - index * 12;
         return (
           <div key={layer}>
-            {/* The zoomed-in entity circle itself */}
             <div
               style={{
                 width: `${sizeVmin}vmin`,
@@ -200,10 +196,8 @@ export default function CableCanvas({
                 top: "50%",
                 transform: "translate(-50%, -50%)",
               }}
-              className={`pointer-events-none absolute ${ENTITY_BOUNDARY_CLASS}`}
+              className={`pointer-events-none absolute ${ENTITY_BOUNDARY}`}
             />
-
-            {/* Name caught/clamped at the top-center edge of the canvas */}
             <div
               onPointerDown={(e) => handleLayerPointerDown(layer, e)}
               style={{
@@ -211,7 +205,7 @@ export default function CableCanvas({
                 left: "50%",
                 transform: "translateX(-50%)",
               }}
-              className={`pointer-events-auto fixed cursor-grab active:cursor-grabbing ${ENTITY_NAME_CLASS}`}
+              className={`pointer-events-auto fixed ${ENTITY_NAME}`}
             >
               {layer}
             </div>
@@ -219,7 +213,7 @@ export default function CableCanvas({
         );
       })}
 
-      {/* --- 2. VISIBLE ENTITIES IN SPACE --- */}
+      {/* 2. Entities in space */}
       <div
         style={{
           transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
@@ -227,25 +221,23 @@ export default function CableCanvas({
         }}
         className="pointer-events-none flex h-full w-full flex-wrap items-center justify-center gap-6"
       >
-        {visibleEntities.map((id) => {
-          const isBeingDragged = drag?.kind === "entity" && drag.id === id;
-          return (
-            <div
-              key={id}
-              onPointerDown={(e) => handleEntityPointerDown(id, e)}
-              style={{
-                borderRadius: "9999px",
-                ...(isBeingDragged ? { opacity: 0 } : {}),
-              }}
-              className={`pointer-events-auto flex h-[120px] w-[120px] cursor-grab justify-center pt-2 active:cursor-grabbing ${ENTITY_BOUNDARY_CLASS}`}
+        {visibleEntities.map((id) => (
+          <div
+            key={id}
+            style={{ borderRadius: "9999px" }}
+            className={`pointer-events-none flex h-[120px] w-[120px] justify-center pt-2 ${ENTITY_BOUNDARY}`}
+          >
+            <span
+              onPointerDown={(e) => handleEntityNamePointerDown(id, e)}
+              className={`pointer-events-auto h-fit ${ENTITY_NAME}`}
             >
-              <span className={ENTITY_NAME_CLASS}>{id}</span>
-            </div>
-          );
-        })}
+              {id}
+            </span>
+          </div>
+        ))}
       </div>
 
-      {/* --- 3. DRAGGED ENTITY --- */}
+      {/* 3. Dragged entity (exact same styling as any entity) */}
       {(drag?.kind === "entity" || drag?.kind === "layer") && (
         <div
           style={{
@@ -255,9 +247,9 @@ export default function CableCanvas({
             zIndex: 50,
             borderRadius: "9999px",
           }}
-          className={`pointer-events-none flex h-[120px] w-[120px] justify-center pt-2 ${ENTITY_BOUNDARY_CLASS}`}
+          className={`pointer-events-none flex h-[120px] w-[120px] justify-center pt-2 ${ENTITY_BOUNDARY}`}
         >
-          <span className={ENTITY_NAME_CLASS}>{drag.id}</span>
+          <span className={ENTITY_NAME}>{drag.id}</span>
         </div>
       )}
     </main>
