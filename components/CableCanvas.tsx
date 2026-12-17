@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import Entity from "@/components/Entity";
 
 type Relationship = { a_id: string; b_id: string };
 
@@ -65,12 +66,11 @@ export default function CableCanvas({
         className="pointer-events-none flex items-center justify-center gap-6"
       >
         {entities.map((id) => (
-          <div
+          <Entity
             key={id}
-            className="flex h-[120px] w-[120px] items-center justify-center rounded-full border border-[#1a1a1a]"
-          >
-            <span className="text-[14px] text-[#1a1a1a]">{id}</span>
-          </div>
+            name={id}
+            className="h-[120px] w-[120px] rounded-full"
+          />
         ))}
       </div>
     </main>
