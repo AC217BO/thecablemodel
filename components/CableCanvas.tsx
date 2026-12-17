@@ -15,11 +15,10 @@ export default function CableCanvas({
 }: {
   initialRows: Relationship[];
 }) {
-  const [layers, setLayers] = useState<string[]>(["universe"]);
+  const [layers, setLayers] = useState<string[]>([]);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
 
-  // Just two simple states: panning the canvas, or dragging an entity's name.
   const [panStart, setPanStart] = useState<{
     x: number;
     y: number;
@@ -32,16 +31,14 @@ export default function CableCanvas({
 
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Infinite zoom anchored at cursor, blocking browser zoom/scrollbars
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
 
     function handleWheel(e: WheelEvent) {
       e.preventDefault();
-      const rect = el!.getBoundingClientRect();
-      const cx = e.clientX - rect.left;
-      const cy = e.clientY - rect.top;
+      const cx = e.clientX - window.innerWidth / 2;
+      const cy = e.clientY - window.innerHeight / 2;
       const factor = e.deltaY < 0 ? 1.08 : 1 / 1.08;
 
       setZoom((z) => {
@@ -58,8 +55,6 @@ export default function CableCanvas({
     return () => el.removeEventListener("wheel", handleWheel);
   }, []);
 
-  // Empty backdrop = show all entities; otherwise show only distinct entities
-  // connected to every active layer (excluding the layers themselves).
   const visibleEntities = (() => {
     if (layers.length === 0) {
       return Array.from(new Set(initialRows.flatMap((r) => [r.a_id, r.b_id])));
@@ -82,7 +77,6 @@ export default function CableCanvas({
     );
   })();
 
-  // Position every visible entity using zoom/pan so text stays capped at 13px
   const totalWidth =
     visibleEntities.length * BASE_SIZE +
     Math.max(0, visibleEntities.length - 1) * BASE_GAP;
@@ -93,11 +87,20 @@ export default function CableCanvas({
     const size = BASE_SIZE * zoom;
     const left = window.innerWidth / 2 + worldX * zoom + pan.x;
     const top = window.innerHeight / 2 + worldY * zoom + pan.y;
-    const isCaught = top <= TOP_PADDING;
-    return { id, left, top, size, isCaught };
+    const right = left + size;
+    const bottom = top + size;
+
+    // Name only obeys the boundary physics when the bubble itself is actually on screen
+    const isVisible =
+      right > 0 &&
+      left < window.innerWidth &&
+      bottom > 0 &&
+      top < window.innerHeight;
+    const isCaught = isVisible && top <= TOP_PADDING;
+
+    return { id, left, top, size, isVisible, isCaught };
   });
 
-  // Top-center caught row = backdrop layers + any zoomed entity whose top edge hit the top
   const caughtNames = [
     ...layers,
     ...entities.filter((e) => e.isCaught).map((e) => e.id),
@@ -200,7 +203,7 @@ export default function CableCanvas({
           }}
           className={`pointer-events-none fixed flex justify-center pt-2 ${ENTITY_BOUNDARY}`}
         >
-          {!e.isCaught && (
+          {e.isVisible && !e.isCaught && (
             <span
               onPointerDown={(ev) => {
                 ev.stopPropagation();
