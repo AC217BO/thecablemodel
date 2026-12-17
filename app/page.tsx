@@ -4,12 +4,18 @@ import { createClient } from "@/lib/supabase/server";
 async function UniverseEntities() {
   const supabase = await createClient();
 
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("relationships")
     .select("a_id, b_id")
     .or("a_id.eq.universe,b_id.eq.universe");
 
-  if (!data || data.length === 0) return null;
+  if (error) {
+    return <pre className="text-red-600 text-xs">{error.message}</pre>;
+  }
+
+  if (!data || data.length === 0) {
+    return <pre className="text-xs text-[#1a1a1a]">0 rows returned</pre>;
+  }
 
   const entityIds = Array.from(
     new Set(data.flatMap((row) => [row.a_id, row.b_id]))
