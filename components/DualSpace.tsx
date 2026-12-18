@@ -20,6 +20,19 @@ function randomColor() {
   return `hsl(${hue}, 70%, 45%)`;
 }
 
+function randomPointInSphere(maxRadius = 0.85) {
+  const u = Math.random();
+  const v = Math.random();
+  const theta = u * 2.0 * Math.PI;
+  const phi = Math.acos(2.0 * v - 1.0);
+  const r = Math.cbrt(Math.random()) * maxRadius;
+  return {
+    x: r * Math.sin(phi) * Math.cos(theta),
+    y: r * Math.sin(phi) * Math.sin(theta),
+    z: r * Math.cos(phi),
+  };
+}
+
 export default function DualSpace() {
   const scaleRef = useRef(0.35);
   const matRef = useRef<Mat3>(
@@ -29,14 +42,24 @@ export default function DualSpace() {
     )
   );
   const [rows, setRows] = useState<Row[]>([]);
-  // Runtime-only random color per entity instance (used only to test boundary contact)
+
+  // Runtime-only random color tag (used strictly for the boundary contact test)
   const colorMapRef = useRef<Record<string, string>>({});
+  // Runtime-only random position offset strictly inside the breaching sphere
+  const posMapRef = useRef<Record<string, { x: number; y: number; z: number }>>({});
 
   function getColor(key: string) {
     if (!colorMapRef.current[key]) {
       colorMapRef.current[key] = randomColor();
     }
     return colorMapRef.current[key];
+  }
+
+  function getOffset(key: string) {
+    if (!posMapRef.current[key]) {
+      posMapRef.current[key] = randomPointInSphere(0.85);
+    }
+    return posMapRef.current[key];
   }
 
   useEffect(() => {
@@ -49,7 +72,7 @@ export default function DualSpace() {
       });
   }, []);
 
-  // Flat contact loop: ANY entity whose skin touches the boundary generates connected entities inside
+  // Flat contact loop: ANY entity whose skin touches the boundary generates its connected entities strictly inside itself
   function getEntities(): { entities: RenderEntity[]; boundaryColor: string | null } {
     const list: RenderEntity[] = [
       {
@@ -83,17 +106,20 @@ export default function DualSpace() {
         }
 
         const items = Array.from(connected);
-        items.forEach((id, idx) => {
+        const parentRatio = e.scale / scaleRef.current;
+
+        items.forEach((id) => {
           if (list.length >= MAX_ENTITIES) return;
-          const angle = (idx / items.length) * Math.PI * 2;
-          // Starts as a true dot right at contact and grows smoothly
+          // Starts as a true dot right at contact and grows smoothly strictly inside `e`
           const childScale = Math.max(0.002, overflow * 0.15);
           const key = `${id}-${list.length}`;
+          const offset = getOffset(key);
+
           list.push({
             id,
-            x: e.x + Math.cos(angle) * 0.48,
-            y: e.y + Math.sin(angle) * 0.48,
-            z: 0,
+            x: e.x + offset.x * parentRatio,
+            y: e.y + offset.y * parentRatio,
+            z: e.z + offset.z * parentRatio,
             scale: childScale,
             hasContainer: true,
             color: getColor(key),
@@ -107,7 +133,7 @@ export default function DualSpace() {
 
   return (
     <div className="grid h-screen w-screen grid-cols-2 overflow-hidden bg-[#f7f7f5]">
-      {/* Left: MetaView (pulled back, above & right, with boundary + UserScreenView plane) */}
+      {/* Left: MetaView (pulled back, above & right, with boundary + UserScreenView camera plane) */}
       <section className="relative h-full w-full overflow-hidden border-r border-[#1a1a1a]/15">
         <UniverseSkin
           scaleRef={scaleRef}
@@ -119,7 +145,7 @@ export default function DualSpace() {
         />
       </section>
 
-      {/* Right: UserScreenView (straight-on view, no boundary sphere) */}
+      {/* Right: UserScreenView (straight-on camera perspective of the rectangle) */}
       <section className="relative h-full w-full overflow-hidden">
         <UniverseSkin
           scaleRef={scaleRef}

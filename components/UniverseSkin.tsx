@@ -297,9 +297,9 @@ export default function UniverseSkin({
       h: number,
       zoom: number
     ) {
-      // Rectangle representing UserScreenView's flat screen plane sitting at z = 0
-      const hw = (w * 0.42) * zoom;
-      const hh = (h * 0.42) * zoom;
+      // Exact plane of UserScreenView's camera sitting at z = 0
+      const hw = (w * 0.5) * zoom;
+      const hh = (h * 0.5) * zoom;
       const corners = [
         projectWithMatrix(META_CAMERA_MAT, -1, -hh / hw, 0, hw, cx, cy),
         projectWithMatrix(META_CAMERA_MAT, 1, -hh / hw, 0, hw, cx, cy),
@@ -315,8 +315,8 @@ export default function UniverseSkin({
       ctx.closePath();
       ctx.fillStyle = "rgba(26, 26, 26, 0.03)";
       ctx.fill();
-      ctx.strokeStyle = "rgba(26, 26, 26, 0.28)";
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = "rgba(26, 26, 26, 0.35)";
+      ctx.lineWidth = 1.2;
       ctx.stroke();
     }
 
