@@ -8,6 +8,18 @@ export type Mat3 = [
   number, number, number
 ];
 
+export type RenderEntity = {
+  id: string;
+  /** Local 3D position relative to universe center (unit sphere coords) */
+  x: number;
+  y: number;
+  z: number;
+  /** Radius as a multiplier of baseRadius */
+  scale: number;
+  /** True if sitting inside a container (enables outward glow) */
+  hasContainer: boolean;
+};
+
 export function multiplyMat3(a: Mat3, b: Mat3): Mat3 {
   return [
     a[0] * b[0] + a[1] * b[3] + a[2] * b[6],
@@ -38,13 +50,18 @@ export function rotationAroundAxis(ax: number, ay: number, az: number, angle: nu
 export default function UniverseSkin({
   scaleRef,
   matRef,
+  entitiesRef,
+  /** MetaView only: draws the fixed meta boundary sphere */
+  showBoundary = false,
+  boundaryScale = 0.72,
   skinGapRatio = 0.06,
-  container = null,
 }: {
   scaleRef: MutableRefObject<number>;
   matRef: MutableRefObject<Mat3>;
+  entitiesRef: MutableRefObject<RenderEntity[]>;
+  showBoundary?: boolean;
+  boundaryScale?: number;
   skinGapRatio?: number;
-  container?: string | null;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const draggingRef = useRef(false);
@@ -128,7 +145,7 @@ export default function UniverseSkin({
     ) {
       const latLines = 4;
       const lonLines = 4;
-      const segments = 64;
+      const segments = 48;
 
       ctx.strokeStyle = front
         ? "rgba(26, 26, 26, 0.48)"
@@ -186,24 +203,28 @@ export default function UniverseSkin({
       }
     }
 
-    function draw() {
-      if (!canvas || !ctx) return;
-      const parent = canvas.parentElement;
-      if (!parent) return;
-      const w = parent.clientWidth;
-      const h = parent.clientHeight;
-      const cx = w / 2;
-      const cy = h / 2;
+    function drawEntitySphere(
+      ctx: CanvasRenderingContext2D,
+      cx: number,
+      cy: number,
+      entityRadius: number,
+      hasContainer: boolean
+    ) {
+      if (entityRadius <= 0) return;
 
-      ctx.fillStyle = "#f7f7f5";
-      ctx.fillRect(0, 0, w, h);
-
-      const baseRadius = Math.min(w, h) * 0.45;
-      const entityRadius = baseRadius * scaleRef.current;
       const skinRadius = entityRadius * (1 + skinGapRatio);
 
-      // 1. Outward glow only when sitting inside a container
-      if (container && skinRadius > 2) {
+      // Emerging dot state when tiny
+      if (skinRadius < 4) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, Math.max(1.2, skinRadius), 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(26, 26, 26, 0.85)";
+        ctx.fill();
+        return;
+      }
+
+      // 1. Outward glow (only when sitting inside a container)
+      if (hasContainer) {
         const outerGrad = ctx.createRadialGradient(
           cx,
           cy,
@@ -231,23 +252,21 @@ export default function UniverseSkin({
       ctx.stroke();
 
       // 4. Translucent membrane wash at the skin radius
-      if (skinRadius > 2) {
-        const innerGlow = ctx.createRadialGradient(
-          cx,
-          cy,
-          skinRadius * 0.72,
-          cx,
-          cy,
-          skinRadius
-        );
-        innerGlow.addColorStop(0, "rgba(247, 247, 245, 0.25)");
-        innerGlow.addColorStop(0.85, "rgba(247, 247, 245, 0.12)");
-        innerGlow.addColorStop(1, "rgba(26, 26, 26, 0.10)");
-        ctx.fillStyle = innerGlow;
-        ctx.beginPath();
-        ctx.arc(cx, cy, skinRadius, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      const innerGlow = ctx.createRadialGradient(
+        cx,
+        cy,
+        skinRadius * 0.72,
+        cx,
+        cy,
+        skinRadius
+      );
+      innerGlow.addColorStop(0, "rgba(247, 247, 245, 0.25)");
+      innerGlow.addColorStop(0.85, "rgba(247, 247, 245, 0.12)");
+      innerGlow.addColorStop(1, "rgba(26, 26, 26, 0.10)");
+      ctx.fillStyle = innerGlow;
+      ctx.beginPath();
+      ctx.arc(cx, cy, skinRadius, 0, Math.PI * 2);
+      ctx.fill();
 
       // 5. Front half of the skin
       drawWireframePass(ctx, cx, cy, skinRadius, true);
@@ -258,6 +277,46 @@ export default function UniverseSkin({
       ctx.strokeStyle = "rgba(26, 26, 26, 0.8)";
       ctx.lineWidth = 1;
       ctx.stroke();
+    }
+
+    function draw() {
+      if (!canvas || !ctx) return;
+      const parent = canvas.parentElement;
+      if (!parent) return;
+      const w = parent.clientWidth;
+      const h = parent.clientHeight;
+      const cx = w / 2;
+      const cy = h / 2;
+
+      ctx.fillStyle = "#f7f7f5";
+      ctx.fillRect(0, 0, w, h);
+
+      const baseRadius = Math.min(w, h) * 0.45;
+      const universeEntityRadius = baseRadius * scaleRef.current;
+
+      // MetaView ONLY: draw the fixed meta boundary sphere
+      if (showBoundary) {
+        const boundaryRadius = baseRadius * boundaryScale;
+        ctx.beginPath();
+        ctx.arc(cx, cy, boundaryRadius, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(26, 26, 26, 0.35)";
+        ctx.setLineDash([4, 4]);
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Draw ALL entities generated by DualSpace (same list in both views)
+      for (const entity of entitiesRef.current) {
+        const p = project(entity.x, entity.y, entity.z, universeEntityRadius, cx, cy);
+        drawEntitySphere(
+          ctx,
+          p.px,
+          p.py,
+          baseRadius * entity.scale,
+          entity.hasContainer
+        );
+      }
 
       frameId = requestAnimationFrame(draw);
     }
@@ -272,7 +331,7 @@ export default function UniverseSkin({
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerUp);
     };
-  }, [scaleRef, matRef, skinGapRatio, container]);
+  }, [scaleRef, matRef, entitiesRef, showBoundary, boundaryScale, skinGapRatio]);
 
   return (
     <canvas
