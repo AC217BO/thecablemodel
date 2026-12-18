@@ -2,12 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import UniverseSkin, {
-  Mat3,
-  RenderEntity,
-  multiplyMat3,
-  rotationAroundAxis,
-} from "@/components/UniverseSkin";
+import ThreeDualView, { RenderEntity } from "@/components/ThreeDualView";
 
 type Row = { a_id: string; b_id: string };
 
@@ -35,30 +30,18 @@ function randomPointInSphere(maxRadius = 0.85) {
 
 export default function DualSpace() {
   const scaleRef = useRef(0.35);
-  const matRef = useRef<Mat3>(
-    multiplyMat3(
-      rotationAroundAxis(1, 0, 0, 0.35),
-      rotationAroundAxis(0, 1, 0, 0.4)
-    )
-  );
   const [rows, setRows] = useState<Row[]>([]);
 
-  // Runtime-only random color tag (used strictly for the boundary contact test)
   const colorMapRef = useRef<Record<string, string>>({});
-  // Runtime-only random position offset strictly inside the breaching sphere
   const posMapRef = useRef<Record<string, { x: number; y: number; z: number }>>({});
 
   function getColor(key: string) {
-    if (!colorMapRef.current[key]) {
-      colorMapRef.current[key] = randomColor();
-    }
+    if (!colorMapRef.current[key]) colorMapRef.current[key] = randomColor();
     return colorMapRef.current[key];
   }
 
   function getOffset(key: string) {
-    if (!posMapRef.current[key]) {
-      posMapRef.current[key] = randomPointInSphere(0.85);
-    }
+    if (!posMapRef.current[key]) posMapRef.current[key] = randomPointInSphere(0.85);
     return posMapRef.current[key];
   }
 
@@ -72,7 +55,7 @@ export default function DualSpace() {
       });
   }, []);
 
-  // Flat contact loop: ANY entity whose skin touches the boundary generates its connected entities strictly inside itself
+  // Flat contact loop: ANY entity touching the boundary spawns its connected entities strictly inside itself
   function getEntities(): { entities: RenderEntity[]; boundaryColor: string | null } {
     const list: RenderEntity[] = [
       {
@@ -81,7 +64,6 @@ export default function DualSpace() {
         y: 0,
         z: 0,
         scale: scaleRef.current,
-        hasContainer: false,
         color: getColor("universe-0"),
       },
     ];
@@ -96,7 +78,6 @@ export default function DualSpace() {
       const overflow = dist + skinScale - BOUNDARY_SCALE;
 
       if (overflow >= 0) {
-        // Highlight boundary with the color tag of the skin touching it
         boundaryColor = e.color;
 
         const connected = new Set<string>();
@@ -105,12 +86,9 @@ export default function DualSpace() {
           if (r.b_id === e.id) connected.add(r.a_id);
         }
 
-        const items = Array.from(connected);
         const parentRatio = e.scale / scaleRef.current;
-
-        items.forEach((id) => {
+        Array.from(connected).forEach((id) => {
           if (list.length >= MAX_ENTITIES) return;
-          // Starts as a true dot right at contact and grows smoothly strictly inside `e`
           const childScale = Math.max(0.002, overflow * 0.15);
           const key = `${id}-${list.length}`;
           const offset = getOffset(key);
@@ -121,7 +99,6 @@ export default function DualSpace() {
             y: e.y + offset.y * parentRatio,
             z: e.z + offset.z * parentRatio,
             scale: childScale,
-            hasContainer: true,
             color: getColor(key),
           });
         });
@@ -132,30 +109,11 @@ export default function DualSpace() {
   }
 
   return (
-    <div className="grid h-screen w-screen grid-cols-2 overflow-hidden bg-[#f7f7f5]">
-      {/* Left: MetaView (pulled back, above & right, with boundary + UserScreenView camera plane) */}
-      <section className="relative h-full w-full overflow-hidden border-r border-[#1a1a1a]/15">
-        <UniverseSkin
-          scaleRef={scaleRef}
-          matRef={matRef}
-          getEntities={getEntities}
-          showBoundary={true}
-          boundaryScale={BOUNDARY_SCALE}
-          skinGapRatio={SKIN_GAP_RATIO}
-        />
-      </section>
-
-      {/* Right: UserScreenView (straight-on camera perspective of the rectangle) */}
-      <section className="relative h-full w-full overflow-hidden">
-        <UniverseSkin
-          scaleRef={scaleRef}
-          matRef={matRef}
-          getEntities={getEntities}
-          showBoundary={false}
-          boundaryScale={BOUNDARY_SCALE}
-          skinGapRatio={SKIN_GAP_RATIO}
-        />
-      </section>
-    </div>
+    <ThreeDualView
+      scaleRef={scaleRef}
+      getEntities={getEntities}
+      boundaryScale={BOUNDARY_SCALE}
+      skinGapRatio={SKIN_GAP_RATIO}
+    />
   );
 }
