@@ -10,14 +10,12 @@ export type Mat3 = [
 
 export type RenderEntity = {
   id: string;
-  /** Local 3D position relative to universe center (unit sphere coords) */
   x: number;
   y: number;
   z: number;
-  /** Radius as a multiplier of baseRadius */
   scale: number;
-  /** True if sitting inside a container (enables outward glow) */
   hasContainer: boolean;
+  color: string;
 };
 
 export function multiplyMat3(a: Mat3, b: Mat3): Mat3 {
@@ -47,18 +45,24 @@ export function rotationAroundAxis(ax: number, ay: number, az: number, angle: nu
   ];
 }
 
+// MetaView camera offset: slightly above (pitch X) and to the right (yaw Y)
+const META_CAMERA_MAT: Mat3 = multiplyMat3(
+  rotationAroundAxis(1, 0, 0, -0.28),
+  rotationAroundAxis(0, 1, 0, -0.42)
+);
+const META_ZOOM = 0.78;
+
 export default function UniverseSkin({
   scaleRef,
   matRef,
   getEntities,
-  /** MetaView only: draws the fixed meta boundary sphere */
   showBoundary = false,
   boundaryScale = 0.72,
   skinGapRatio = 0.06,
 }: {
   scaleRef: MutableRefObject<number>;
   matRef: MutableRefObject<Mat3>;
-  getEntities: () => RenderEntity[];
+  getEntities: () => { entities: RenderEntity[]; boundaryColor: string | null };
   showBoundary?: boolean;
   boundaryScale?: number;
   skinGapRatio?: number;
@@ -127,8 +131,15 @@ export default function UniverseSkin({
     window.addEventListener("pointermove", handlePointerMove);
     window.addEventListener("pointerup", handlePointerUp);
 
-    function project(x: number, y: number, z: number, radius: number, cx: number, cy: number) {
-      const m = matRef.current;
+    function projectWithMatrix(
+      m: Mat3,
+      x: number,
+      y: number,
+      z: number,
+      radius: number,
+      cx: number,
+      cy: number
+    ) {
       return {
         px: cx + (m[0] * x + m[1] * y + m[2] * z) * radius,
         py: cy + (m[3] * x + m[4] * y + m[5] * z) * radius,
@@ -138,6 +149,7 @@ export default function UniverseSkin({
 
     function drawWireframePass(
       ctx: CanvasRenderingContext2D,
+      viewMat: Mat3,
       cx: number,
       cy: number,
       radius: number,
@@ -163,7 +175,15 @@ export default function UniverseSkin({
         let drawing = false;
         for (let s = 0; s <= segments; s++) {
           const theta = (s / segments) * Math.PI * 2;
-          const p = project(rLat * Math.cos(theta), y, rLat * Math.sin(theta), radius, cx, cy);
+          const p = projectWithMatrix(
+            viewMat,
+            rLat * Math.cos(theta),
+            y,
+            rLat * Math.sin(theta),
+            radius,
+            cx,
+            cy
+          );
           if (isOnThisSide(p.z)) {
             if (!drawing) {
               ctx.moveTo(p.px, p.py);
@@ -187,7 +207,15 @@ export default function UniverseSkin({
           const phi = (s / segments) * Math.PI - Math.PI / 2;
           const rLat = Math.cos(phi);
           const y = Math.sin(phi);
-          const p = project(rLat * Math.cos(theta), y, rLat * Math.sin(theta), radius, cx, cy);
+          const p = projectWithMatrix(
+            viewMat,
+            rLat * Math.cos(theta),
+            y,
+            rLat * Math.sin(theta),
+            radius,
+            cx,
+            cy
+          );
           if (isOnThisSide(p.z)) {
             if (!drawing) {
               ctx.moveTo(p.px, p.py);
@@ -205,10 +233,10 @@ export default function UniverseSkin({
 
     function drawEntitySphere(
       ctx: CanvasRenderingContext2D,
+      viewMat: Mat3,
       cx: number,
       cy: number,
-      entityRadius: number,
-      hasContainer: boolean
+      entityRadius: number
     ) {
       if (entityRadius <= 0) return;
 
@@ -223,35 +251,17 @@ export default function UniverseSkin({
         return;
       }
 
-      // 1. Outward glow (only when sitting inside a container)
-      if (hasContainer) {
-        const outerGrad = ctx.createRadialGradient(
-          cx,
-          cy,
-          skinRadius,
-          cx,
-          cy,
-          skinRadius * 1.12
-        );
-        outerGrad.addColorStop(0, "rgba(26, 26, 26, 0.14)");
-        outerGrad.addColorStop(1, "rgba(26, 26, 26, 0)");
-        ctx.fillStyle = outerGrad;
-        ctx.beginPath();
-        ctx.arc(cx, cy, skinRadius * 1.12, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      // 1. Back half of the skin
+      drawWireframePass(ctx, viewMat, cx, cy, skinRadius, false);
 
-      // 2. Back half of the skin
-      drawWireframePass(ctx, cx, cy, skinRadius, false);
-
-      // 3. Empty entity ball inside
+      // 2. Empty entity ball inside
       ctx.beginPath();
       ctx.arc(cx, cy, entityRadius, 0, Math.PI * 2);
       ctx.strokeStyle = "rgba(26, 26, 26, 0.35)";
       ctx.lineWidth = 0.9;
       ctx.stroke();
 
-      // 4. Translucent membrane wash at the skin radius
+      // 3. Translucent membrane wash at the skin radius
       const innerGlow = ctx.createRadialGradient(
         cx,
         cy,
@@ -268,13 +278,44 @@ export default function UniverseSkin({
       ctx.arc(cx, cy, skinRadius, 0, Math.PI * 2);
       ctx.fill();
 
-      // 5. Front half of the skin
-      drawWireframePass(ctx, cx, cy, skinRadius, true);
+      // 4. Front half of the skin
+      drawWireframePass(ctx, viewMat, cx, cy, skinRadius, true);
 
-      // 6. Outer boundary edge of the skin
+      // 5. Outer boundary edge of the skin
       ctx.beginPath();
       ctx.arc(cx, cy, skinRadius, 0, Math.PI * 2);
       ctx.strokeStyle = "rgba(26, 26, 26, 0.8)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    function drawScreenPlane(
+      ctx: CanvasRenderingContext2D,
+      cx: number,
+      cy: number,
+      w: number,
+      h: number,
+      zoom: number
+    ) {
+      // Rectangle representing UserScreenView's flat screen plane sitting at z = 0
+      const hw = (w * 0.42) * zoom;
+      const hh = (h * 0.42) * zoom;
+      const corners = [
+        projectWithMatrix(META_CAMERA_MAT, -1, -hh / hw, 0, hw, cx, cy),
+        projectWithMatrix(META_CAMERA_MAT, 1, -hh / hw, 0, hw, cx, cy),
+        projectWithMatrix(META_CAMERA_MAT, 1, hh / hw, 0, hw, cx, cy),
+        projectWithMatrix(META_CAMERA_MAT, -1, hh / hw, 0, hw, cx, cy),
+      ];
+
+      ctx.beginPath();
+      ctx.moveTo(corners[0].px, corners[0].py);
+      ctx.lineTo(corners[1].px, corners[1].py);
+      ctx.lineTo(corners[2].px, corners[2].py);
+      ctx.lineTo(corners[3].px, corners[3].py);
+      ctx.closePath();
+      ctx.fillStyle = "rgba(26, 26, 26, 0.03)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(26, 26, 26, 0.28)";
       ctx.lineWidth = 1;
       ctx.stroke();
     }
@@ -291,31 +332,45 @@ export default function UniverseSkin({
       ctx.fillStyle = "#f7f7f5";
       ctx.fillRect(0, 0, w, h);
 
-      const baseRadius = Math.min(w, h) * 0.45;
+      const viewZoom = showBoundary ? META_ZOOM : 1;
+      const viewMat = showBoundary
+        ? multiplyMat3(META_CAMERA_MAT, matRef.current)
+        : matRef.current;
+
+      const baseRadius = Math.min(w, h) * 0.45 * viewZoom;
       const universeEntityRadius = baseRadius * scaleRef.current;
 
-      // MetaView ONLY: draw the fixed meta boundary sphere
+      const { entities, boundaryColor } = getEntities();
+
+      // MetaView ONLY: draw the UserScreenView rectangle plane in 3D space
+      if (showBoundary) {
+        drawScreenPlane(ctx, cx, cy, w, h, viewZoom);
+      }
+
+      // MetaView ONLY: fixed boundary sphere lights up with the touching skin's color
       if (showBoundary) {
         const boundaryRadius = baseRadius * boundaryScale;
         ctx.beginPath();
         ctx.arc(cx, cy, boundaryRadius, 0, Math.PI * 2);
-        ctx.strokeStyle = "rgba(26, 26, 26, 0.35)";
+        ctx.strokeStyle = boundaryColor ?? "rgba(26, 26, 26, 0.35)";
         ctx.setLineDash([4, 4]);
-        ctx.lineWidth = 1;
+        ctx.lineWidth = boundaryColor ? 1.8 : 1;
         ctx.stroke();
         ctx.setLineDash([]);
       }
 
-      // Draw ALL entities generated by DualSpace (same list in both views)
-      for (const entity of getEntities()) {
-        const p = project(entity.x, entity.y, entity.z, universeEntityRadius, cx, cy);
-        drawEntitySphere(
-          ctx,
-          p.px,
-          p.py,
-          baseRadius * entity.scale,
-          entity.hasContainer
+      // Draw ALL entities generated by DualSpace (identical monochrome styling)
+      for (const entity of entities) {
+        const p = projectWithMatrix(
+          viewMat,
+          entity.x,
+          entity.y,
+          entity.z,
+          universeEntityRadius,
+          cx,
+          cy
         );
+        drawEntitySphere(ctx, viewMat, p.px, p.py, baseRadius * entity.scale);
       }
 
       frameId = requestAnimationFrame(draw);
