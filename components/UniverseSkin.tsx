@@ -297,29 +297,45 @@ export default function UniverseSkin({
       h: number,
       zoom: number
     ) {
-      // Exact plane of UserScreenView's camera sitting at z = 0
-      const hw = (w * 0.5) * zoom;
-      const hh = (h * 0.5) * zoom;
+      // Pull the screen rectangle back along the UserScreenView camera axis (+z),
+      // facing the sphere centered at (0, 0, 0).
+      const cameraZ = 1.65;
+      const hw = (w * 0.34) * zoom;
+      const aspect = h / w;
+
       const corners = [
-        projectWithMatrix(META_CAMERA_MAT, -1, -hh / hw, 0, hw, cx, cy),
-        projectWithMatrix(META_CAMERA_MAT, 1, -hh / hw, 0, hw, cx, cy),
-        projectWithMatrix(META_CAMERA_MAT, 1, hh / hw, 0, hw, cx, cy),
-        projectWithMatrix(META_CAMERA_MAT, -1, hh / hw, 0, hw, cx, cy),
+        projectWithMatrix(META_CAMERA_MAT, -1, -aspect, cameraZ, hw, cx, cy),
+        projectWithMatrix(META_CAMERA_MAT,  1, -aspect, cameraZ, hw, cx, cy),
+        projectWithMatrix(META_CAMERA_MAT,  1,  aspect, cameraZ, hw, cx, cy),
+        projectWithMatrix(META_CAMERA_MAT, -1,  aspect, cameraZ, hw, cx, cy),
       ];
 
+      // Subtle sightlines from the 4 screen corners toward the sphere's center
+      ctx.beginPath();
+      for (const c of corners) {
+        ctx.moveTo(c.px, c.py);
+        ctx.lineTo(cx, cy);
+      }
+      ctx.strokeStyle = "rgba(26, 26, 26, 0.12)";
+      ctx.setLineDash([3, 4]);
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // The UserScreenView screen rectangle itself
       ctx.beginPath();
       ctx.moveTo(corners[0].px, corners[0].py);
       ctx.lineTo(corners[1].px, corners[1].py);
       ctx.lineTo(corners[2].px, corners[2].py);
       ctx.lineTo(corners[3].px, corners[3].py);
       ctx.closePath();
-      ctx.fillStyle = "rgba(26, 26, 26, 0.03)";
+      ctx.fillStyle = "rgba(26, 26, 26, 0.04)";
       ctx.fill();
-      ctx.strokeStyle = "rgba(26, 26, 26, 0.35)";
+      ctx.strokeStyle = "rgba(26, 26, 26, 0.45)";
       ctx.lineWidth = 1.2;
       ctx.stroke();
     }
-
+    
     function draw() {
       if (!canvas || !ctx) return;
       const parent = canvas.parentElement;
