@@ -5,15 +5,53 @@ import { useEffect, useRef } from "react";
 /**
  * Genesis View: The Universe entity sitting in light Nothingness (0).
  * - Scroll scales the entity itself (no camera movement in nothingness).
- * - Drag rotates the entity around its own center (no orbiting in nothingness).
- * - The wireframe + subtle glow is the "skin" wrapped around the empty ball.
+ * - Drag rotates the entity freely around any axis (trackball matrix rotation).
+ * - The minimal wireframe + subtle glow is the "skin" wrapped around the empty ball.
  */
+type Mat3 = [
+  number, number, number,
+  number, number, number,
+  number, number, number
+];
+
+function multiplyMat3(a: Mat3, b: Mat3): Mat3 {
+  return [
+    a[0] * b[0] + a[1] * b[3] + a[2] * b[6],
+    a[0] * b[1] + a[1] * b[4] + a[2] * b[7],
+    a[0] * b[2] + a[1] * b[5] + a[2] * b[8],
+
+    a[3] * b[0] + a[4] * b[3] + a[5] * b[6],
+    a[3] * b[1] + a[4] * b[4] + a[5] * b[7],
+    a[3] * b[2] + a[4] * b[5] + a[5] * b[8],
+
+    a[6] * b[0] + a[7] * b[3] + a[8] * b[6],
+    a[6] * b[1] + a[7] * b[4] + a[8] * b[7],
+    a[6] * b[2] + a[7] * b[5] + a[8] * b[8],
+  ];
+}
+
+function rotationAroundAxis(ax: number, ay: number, az: number, angle: number): Mat3 {
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  const t = 1 - c;
+  return [
+    t * ax * ax + c,      t * ax * ay - s * az, t * ax * az + s * ay,
+    t * ax * ay + s * az, t * ay * ay + c,      t * ay * az - s * ax,
+    t * ax * az - s * ay, t * ay * az + s * ax, t * az * az + c,
+  ];
+}
+
 export default function UniverseSkin() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  // Entity-owned state (lives on the sphere itself, not a camera)
-  const scaleRef = useRef(0.18); // starts distant
-  const rotRef = useRef({ x: 0.35, y: 0.4 });
+  const scaleRef = useRef(0.18);
+  // Start with a slight tilt using an orthonormal 3x3 rotation matrix
+  const matRef = useRef<Mat3>(
+    multiplyMat3(
+      rotationAroundAxis(1, 0, 0, 0.35),
+      rotationAroundAxis(0, 1, 0, 0.4)
+    )
+  );
   const draggingRef = useRef(false);
   const lastPosRef = useRef({ x: 0, y: 0 });
 
@@ -40,7 +78,6 @@ export default function UniverseSkin() {
 
     function handleWheel(e: WheelEvent) {
       e.preventDefault();
-      // Zoom alters ONLY the entity's own scale (infinitely)
       const factor = e.deltaY < 0 ? 1.07 : 1 / 1.07;
       scaleRef.current *= factor;
     }
@@ -55,9 +92,17 @@ export default function UniverseSkin() {
       const dx = e.clientX - lastPosRef.current.x;
       const dy = e.clientY - lastPosRef.current.y;
       lastPosRef.current = { x: e.clientX, y: e.clientY };
-      // Drag rotates ONLY the entity around itself
-      rotRef.current.y += dx * 0.008;
-      rotRef.current.x += dy * 0.008;
+
+      const dist = Math.hypot(dx, dy);
+      if (dist === 0) return;
+
+      // Rotate freely around the axis perpendicular to the drag direction
+      const ax = dy / dist;
+      const ay = dx / dist;
+      const angle = dist * 0.008;
+      const deltaRot = rotationAroundAxis(ax, ay, 0, angle);
+
+      matRef.current = multiplyMat3(deltaRot, matRef.current);
     }
 
     function handlePointerUp() {
@@ -69,23 +114,15 @@ export default function UniverseSkin() {
     window.addEventListener("pointermove", handlePointerMove);
     window.addEventListener("pointerup", handlePointerUp);
 
-    // 3D -> 2D projection helper for a point on a unit sphere
     function project(x: number, y: number, z: number, radius: number, cx: number, cy: number) {
-      const rx = rotRef.current.x;
-      const ry = rotRef.current.y;
-
-      // Rotate around Y
-      const x1 = x * Math.cos(ry) - z * Math.sin(ry);
-      const z1 = x * Math.sin(ry) + z * Math.cos(ry);
-
-      // Rotate around X
-      const y2 = y * Math.cos(rx) - z1 * Math.sin(rx);
-      const z2 = y * Math.sin(rx) + z1 * Math.cos(rx);
-
+      const m = matRef.current;
+      const rx = m[0] * x + m[1] * y + m[2] * z;
+      const ry = m[3] * x + m[4] * y + m[5] * z;
+      const rz = m[6] * x + m[7] * y + m[8] * z;
       return {
-        px: cx + x1 * radius,
-        py: cy + y2 * radius,
-        z: z2,
+        px: cx + rx * radius,
+        py: cy + ry * radius,
+        z: rz,
       };
     }
 
@@ -96,15 +133,13 @@ export default function UniverseSkin() {
       const cx = w / 2;
       const cy = h / 2;
 
-      // Light nothingness backdrop
       ctx.fillStyle = "#f7f7f5";
       ctx.fillRect(0, 0, w, h);
 
       const baseRadius = Math.min(w, h) * 0.45;
       const radius = baseRadius * scaleRef.current;
 
-      // --- THE SKIN (relationship boundary) ---
-      // Subtle glow shining slightly inward and outward from the boundary
+      // Outer skin boundary with subtle glow
       ctx.save();
       ctx.beginPath();
       ctx.arc(cx, cy, radius, 0, Math.PI * 2);
@@ -115,15 +150,14 @@ export default function UniverseSkin() {
       ctx.stroke();
       ctx.restore();
 
-      // Wireframe latitude & longitude lines defining the 3D skin
-      const latLines = 10;
-      const lonLines = 12;
+      // Minimal wireframe lines
+      const latLines = 4;
+      const lonLines = 4;
       const segments = 64;
 
       ctx.strokeStyle = "rgba(26, 26, 26, 0.22)";
       ctx.lineWidth = 0.8;
 
-      // Latitudes
       for (let i = 1; i < latLines; i++) {
         const phi = (i / latLines) * Math.PI - Math.PI / 2;
         const rLat = Math.cos(phi);
@@ -139,7 +173,6 @@ export default function UniverseSkin() {
         ctx.stroke();
       }
 
-      // Longitudes
       for (let j = 0; j < lonLines; j++) {
         const theta = (j / lonLines) * Math.PI * 2;
 
