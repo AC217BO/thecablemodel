@@ -2,12 +2,6 @@
 
 import { useEffect, useRef } from "react";
 
-/**
- * Genesis View: The Universe entity sitting in light Nothingness (0).
- * - Scroll scales the entity itself (no camera movement in nothingness).
- * - Drag rotates the entity freely around any axis (trackball matrix rotation).
- * - The minimal wireframe + subtle glow is the "skin" wrapped around the empty ball.
- */
 type Mat3 = [
   number, number, number,
   number, number, number,
@@ -41,11 +35,15 @@ function rotationAroundAxis(ax: number, ay: number, az: number, angle: number): 
   ];
 }
 
-export default function UniverseSkin() {
+export default function UniverseSkin({
+  /** Gap between the empty entity ball and its skin (0 = flush, 0.06 = 6% gap) */
+  skinGapRatio = 0.06,
+}: {
+  skinGapRatio?: number;
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const scaleRef = useRef(0.18);
-  // Start with a slight tilt using an orthonormal 3x3 rotation matrix
   const matRef = useRef<Mat3>(
     multiplyMat3(
       rotationAroundAxis(1, 0, 0, 0.35),
@@ -96,12 +94,9 @@ export default function UniverseSkin() {
       const dist = Math.hypot(dx, dy);
       if (dist === 0) return;
 
-      // Rotate freely around the axis perpendicular to the drag direction
       const ax = dy / dist;
       const ay = dx / dist;
-      const angle = dist * 0.008;
-      const deltaRot = rotationAroundAxis(ax, ay, 0, angle);
-
+      const deltaRot = rotationAroundAxis(ax, ay, 0, dist * 0.008);
       matRef.current = multiplyMat3(deltaRot, matRef.current);
     }
 
@@ -116,14 +111,78 @@ export default function UniverseSkin() {
 
     function project(x: number, y: number, z: number, radius: number, cx: number, cy: number) {
       const m = matRef.current;
-      const rx = m[0] * x + m[1] * y + m[2] * z;
-      const ry = m[3] * x + m[4] * y + m[5] * z;
-      const rz = m[6] * x + m[7] * y + m[8] * z;
       return {
-        px: cx + rx * radius,
-        py: cy + ry * radius,
-        z: rz,
+        px: cx + (m[0] * x + m[1] * y + m[2] * z) * radius,
+        py: cy + (m[3] * x + m[4] * y + m[5] * z) * radius,
+        z: m[6] * x + m[7] * y + m[8] * z,
       };
+    }
+
+    function drawWireframePass(
+      ctx: CanvasRenderingContext2D,
+      cx: number,
+      cy: number,
+      radius: number,
+      front: boolean
+    ) {
+      const latLines = 4;
+      const lonLines = 4;
+      const segments = 64;
+
+      ctx.strokeStyle = front
+        ? "rgba(26, 26, 26, 0.48)"
+        : "rgba(26, 26, 26, 0.11)";
+      ctx.lineWidth = front ? 1 : 0.7;
+
+      const isOnThisSide = (z: number) => (front ? z >= 0 : z < 0);
+
+      for (let i = 1; i < latLines; i++) {
+        const phi = (i / latLines) * Math.PI - Math.PI / 2;
+        const rLat = Math.cos(phi);
+        const y = Math.sin(phi);
+
+        ctx.beginPath();
+        let drawing = false;
+        for (let s = 0; s <= segments; s++) {
+          const theta = (s / segments) * Math.PI * 2;
+          const p = project(rLat * Math.cos(theta), y, rLat * Math.sin(theta), radius, cx, cy);
+          if (isOnThisSide(p.z)) {
+            if (!drawing) {
+              ctx.moveTo(p.px, p.py);
+              drawing = true;
+            } else {
+              ctx.lineTo(p.px, p.py);
+            }
+          } else {
+            drawing = false;
+          }
+        }
+        ctx.stroke();
+      }
+
+      for (let j = 0; j < lonLines; j++) {
+        const theta = (j / lonLines) * Math.PI * 2;
+
+        ctx.beginPath();
+        let drawing = false;
+        for (let s = 0; s <= segments; s++) {
+          const phi = (s / segments) * Math.PI - Math.PI / 2;
+          const rLat = Math.cos(phi);
+          const y = Math.sin(phi);
+          const p = project(rLat * Math.cos(theta), y, rLat * Math.sin(theta), radius, cx, cy);
+          if (isOnThisSide(p.z)) {
+            if (!drawing) {
+              ctx.moveTo(p.px, p.py);
+              drawing = true;
+            } else {
+              ctx.lineTo(p.px, p.py);
+            }
+          } else {
+            drawing = false;
+          }
+        }
+        ctx.stroke();
+      }
     }
 
     function draw() {
@@ -133,60 +192,70 @@ export default function UniverseSkin() {
       const cx = w / 2;
       const cy = h / 2;
 
+      // Empty light backdrop
       ctx.fillStyle = "#f7f7f5";
       ctx.fillRect(0, 0, w, h);
 
       const baseRadius = Math.min(w, h) * 0.45;
-      const radius = baseRadius * scaleRef.current;
+      const entityRadius = baseRadius * scaleRef.current;
+      const skinRadius = entityRadius * (1 + skinGapRatio);
 
-      // Outer skin boundary with subtle glow
-      ctx.save();
+      // 1. Outward glow from the skin
+      if (skinRadius > 2) {
+        const outerGrad = ctx.createRadialGradient(
+          cx,
+          cy,
+          skinRadius,
+          cx,
+          cy,
+          skinRadius * 1.12
+        );
+        outerGrad.addColorStop(0, "rgba(26, 26, 26, 0.14)");
+        outerGrad.addColorStop(1, "rgba(26, 26, 26, 0)");
+        ctx.fillStyle = outerGrad;
+        ctx.beginPath();
+        ctx.arc(cx, cy, skinRadius * 1.12, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 2. Back half of the skin (seen through the empty entity & front skin)
+      drawWireframePass(ctx, cx, cy, skinRadius, false);
+
+      // 3. The EMPTY ENTITY ball inside (clean silhouette separate from the skin)
       ctx.beginPath();
-      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-      ctx.shadowColor = "rgba(26, 26, 26, 0.25)";
-      ctx.shadowBlur = Math.min(24, Math.max(4, radius * 0.08));
-      ctx.strokeStyle = "rgba(26, 26, 26, 0.85)";
+      ctx.arc(cx, cy, entityRadius, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(26, 26, 26, 0.35)";
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+
+      // 4. Translucent membrane wash at the skin radius (softens what's behind)
+      if (skinRadius > 2) {
+        const innerGlow = ctx.createRadialGradient(
+          cx,
+          cy,
+          skinRadius * 0.72,
+          cx,
+          cy,
+          skinRadius
+        );
+        innerGlow.addColorStop(0, "rgba(247, 247, 245, 0.25)");
+        innerGlow.addColorStop(0.85, "rgba(247, 247, 245, 0.12)");
+        innerGlow.addColorStop(1, "rgba(26, 26, 26, 0.10)");
+        ctx.fillStyle = innerGlow;
+        ctx.beginPath();
+        ctx.arc(cx, cy, skinRadius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 5. Front half of the skin
+      drawWireframePass(ctx, cx, cy, skinRadius, true);
+
+      // 6. Outer boundary edge of the skin
+      ctx.beginPath();
+      ctx.arc(cx, cy, skinRadius, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(26, 26, 26, 0.8)";
       ctx.lineWidth = 1;
       ctx.stroke();
-      ctx.restore();
-
-      // Minimal wireframe lines
-      const latLines = 4;
-      const lonLines = 4;
-      const segments = 64;
-
-      ctx.strokeStyle = "rgba(26, 26, 26, 0.22)";
-      ctx.lineWidth = 0.8;
-
-      for (let i = 1; i < latLines; i++) {
-        const phi = (i / latLines) * Math.PI - Math.PI / 2;
-        const rLat = Math.cos(phi);
-        const y = Math.sin(phi);
-
-        ctx.beginPath();
-        for (let s = 0; s <= segments; s++) {
-          const theta = (s / segments) * Math.PI * 2;
-          const p = project(rLat * Math.cos(theta), y, rLat * Math.sin(theta), radius, cx, cy);
-          if (s === 0) ctx.moveTo(p.px, p.py);
-          else ctx.lineTo(p.px, p.py);
-        }
-        ctx.stroke();
-      }
-
-      for (let j = 0; j < lonLines; j++) {
-        const theta = (j / lonLines) * Math.PI * 2;
-
-        ctx.beginPath();
-        for (let s = 0; s <= segments; s++) {
-          const phi = (s / segments) * Math.PI - Math.PI / 2;
-          const rLat = Math.cos(phi);
-          const y = Math.sin(phi);
-          const p = project(rLat * Math.cos(theta), y, rLat * Math.sin(theta), radius, cx, cy);
-          if (s === 0) ctx.moveTo(p.px, p.py);
-          else ctx.lineTo(p.px, p.py);
-        }
-        ctx.stroke();
-      }
 
       frameId = requestAnimationFrame(draw);
     }
@@ -201,7 +270,7 @@ export default function UniverseSkin() {
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerUp);
     };
-  }, []);
+  }, [skinGapRatio]);
 
   return (
     <canvas
