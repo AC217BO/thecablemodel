@@ -1,14 +1,14 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, MutableRefObject } from "react";
 
-type Mat3 = [
+export type Mat3 = [
   number, number, number,
   number, number, number,
   number, number, number
 ];
 
-function multiplyMat3(a: Mat3, b: Mat3): Mat3 {
+export function multiplyMat3(a: Mat3, b: Mat3): Mat3 {
   return [
     a[0] * b[0] + a[1] * b[3] + a[2] * b[6],
     a[0] * b[1] + a[1] * b[4] + a[2] * b[7],
@@ -24,7 +24,7 @@ function multiplyMat3(a: Mat3, b: Mat3): Mat3 {
   ];
 }
 
-function rotationAroundAxis(ax: number, ay: number, az: number, angle: number): Mat3 {
+export function rotationAroundAxis(ax: number, ay: number, az: number, angle: number): Mat3 {
   const c = Math.cos(angle);
   const s = Math.sin(angle);
   const t = 1 - c;
@@ -36,20 +36,17 @@ function rotationAroundAxis(ax: number, ay: number, az: number, angle: number): 
 }
 
 export default function UniverseSkin({
-  /** Gap between the empty entity ball and its skin (0 = flush, 0.06 = 6% gap) */
+  scaleRef,
+  matRef,
   skinGapRatio = 0.06,
+  container = null,
 }: {
+  scaleRef: MutableRefObject<number>;
+  matRef: MutableRefObject<Mat3>;
   skinGapRatio?: number;
+  container?: string | null;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  const scaleRef = useRef(0.18);
-  const matRef = useRef<Mat3>(
-    multiplyMat3(
-      rotationAroundAxis(1, 0, 0, 0.35),
-      rotationAroundAxis(0, 1, 0, 0.4)
-    )
-  );
   const draggingRef = useRef(false);
   const lastPosRef = useRef({ x: 0, y: 0 });
 
@@ -63,11 +60,15 @@ export default function UniverseSkin({
 
     function resize() {
       if (!canvas) return;
+      const parent = canvas.parentElement;
+      if (!parent) return;
       const dpr = window.devicePixelRatio || 1;
-      canvas.width = window.innerWidth * dpr;
-      canvas.height = window.innerHeight * dpr;
-      canvas.style.width = `${window.innerWidth}px`;
-      canvas.style.height = `${window.innerHeight}px`;
+      const w = parent.clientWidth;
+      const h = parent.clientHeight;
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+      canvas.style.width = `${w}px`;
+      canvas.style.height = `${h}px`;
       ctx!.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
 
@@ -94,7 +95,6 @@ export default function UniverseSkin({
       const dist = Math.hypot(dx, dy);
       if (dist === 0) return;
 
-      // Negated ax so dragging rolls the FRONT face directly under your cursor
       const ax = -dy / dist;
       const ay = dx / dist;
       const deltaRot = rotationAroundAxis(ax, ay, 0, dist * 0.008);
@@ -188,12 +188,13 @@ export default function UniverseSkin({
 
     function draw() {
       if (!canvas || !ctx) return;
-      const w = window.innerWidth;
-      const h = window.innerHeight;
+      const parent = canvas.parentElement;
+      if (!parent) return;
+      const w = parent.clientWidth;
+      const h = parent.clientHeight;
       const cx = w / 2;
       const cy = h / 2;
 
-      // Empty light backdrop
       ctx.fillStyle = "#f7f7f5";
       ctx.fillRect(0, 0, w, h);
 
@@ -201,8 +202,8 @@ export default function UniverseSkin({
       const entityRadius = baseRadius * scaleRef.current;
       const skinRadius = entityRadius * (1 + skinGapRatio);
 
-      // 1. Outward glow from the skin
-      if (skinRadius > 2) {
+      // 1. Outward glow only when sitting inside a container
+      if (container && skinRadius > 2) {
         const outerGrad = ctx.createRadialGradient(
           cx,
           cy,
@@ -271,12 +272,12 @@ export default function UniverseSkin({
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerUp);
     };
-  }, [skinGapRatio]);
+  }, [scaleRef, matRef, skinGapRatio, container]);
 
   return (
     <canvas
       ref={canvasRef}
-      className="block h-screen w-screen cursor-grab active:cursor-grabbing touch-none select-none"
+      className="block h-full w-full cursor-grab active:cursor-grabbing touch-none select-none"
     />
   );
 }
