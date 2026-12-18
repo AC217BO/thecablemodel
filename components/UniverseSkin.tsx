@@ -94,7 +94,8 @@ export default function UniverseSkin({
       const dist = Math.hypot(dx, dy);
       if (dist === 0) return;
 
-      const ax = dy / dist;
+      // Negated ax so dragging rolls the FRONT face directly under your cursor
+      const ax = -dy / dist;
       const ay = dx / dist;
       const deltaRot = rotationAroundAxis(ax, ay, 0, dist * 0.008);
       matRef.current = multiplyMat3(deltaRot, matRef.current);
@@ -218,17 +219,17 @@ export default function UniverseSkin({
         ctx.fill();
       }
 
-      // 2. Back half of the skin (seen through the empty entity & front skin)
+      // 2. Back half of the skin
       drawWireframePass(ctx, cx, cy, skinRadius, false);
 
-      // 3. The EMPTY ENTITY ball inside (clean silhouette separate from the skin)
+      // 3. Empty entity ball inside
       ctx.beginPath();
       ctx.arc(cx, cy, entityRadius, 0, Math.PI * 2);
       ctx.strokeStyle = "rgba(26, 26, 26, 0.35)";
       ctx.lineWidth = 0.9;
       ctx.stroke();
 
-      // 4. Translucent membrane wash at the skin radius (softens what's behind)
+      // 4. Translucent membrane wash at the skin radius
       if (skinRadius > 2) {
         const innerGlow = ctx.createRadialGradient(
           cx,
