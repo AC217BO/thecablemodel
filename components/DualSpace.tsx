@@ -11,6 +11,10 @@ import UniverseSkin, {
 
 const BOUNDARY_SCALE = 0.72;
 const SKIN_GAP_RATIO = 0.06;
+/** Starting fraction of an emerging entity relative to the one it emerges within */
+const INNER_RATIO = 0.28;
+/** Browser safety cap so self-referential loops don't freeze the tab */
+const MAX_DEPTH = 4;
 
 export default function DualSpace() {
   const scaleRef = useRef(0.35);
@@ -22,74 +26,94 @@ export default function DualSpace() {
   );
   const entitiesRef = useRef<RenderEntity[]>([]);
 
-  // All entity IDs connected to universe (no filters — includes universe itself)
-  const [connectedIds, setConnectedIds] = useState<string[]>([]);
+  // Lookup map: entityId -> all entity IDs connected to it (no filters)
+  const [graph, setGraph] = useState<Record<string, string[]>>({});
 
   useEffect(() => {
     const supabase = createClient();
     async function load() {
       const { data } = await supabase
         .from("relationships")
-        .select("a_id, b_id")
-        .or("a_id.eq.universe,b_id.eq.universe");
+        .select("a_id, b_id");
 
       if (!data) return;
 
-      const connected = new Set<string>();
+      const map: Record<string, Set<string>> = {};
+      const addEdge = (from: string, to: string) => {
+        if (!map[from]) map[from] = new Set();
+        map[from].add(to);
+      };
+
       for (const row of data) {
-        connected.add(row.a_id);
-        connected.add(row.b_id);
+        addEdge(row.a_id, row.b_id);
+        addEdge(row.b_id, row.a_id);
       }
-      setConnectedIds(Array.from(connected));
+
+      const result: Record<string, string[]> = {};
+      for (const [id, set] of Object.entries(map)) {
+        result[id] = Array.from(set);
+      }
+      setGraph(result);
     }
     load();
   }, []);
 
-  // Entity generation machine: runs once inside DualSpace and feeds BOTH views
+  // Flat generation loop: uniform zoom applied identically to EVERY entity
   useEffect(() => {
     let frameId = 0;
 
-    function updateEntities() {
-      const universeScale = scaleRef.current;
-      const universeSkinScale = universeScale * (1 + SKIN_GAP_RATIO);
-      const overflow = universeSkinScale - BOUNDARY_SCALE;
+    function generateFrom(
+      list: RenderEntity[],
+      id: string,
+      x: number,
+      y: number,
+      z: number,
+      entityScale: number,
+      hasContainer: boolean,
+      depth: number
+    ) {
+      list.push({
+        id,
+        x,
+        y,
+        z,
+        scale: entityScale,
+        hasContainer,
+      });
 
-      const list: RenderEntity[] = [
-        {
-          id: "universe",
-          x: 0,
-          y: 0,
-          z: 0,
-          scale: universeScale,
-          hasContainer: false,
-        },
-      ];
+      if (depth >= MAX_DEPTH) return;
 
-      if (overflow > 0 && connectedIds.length > 0) {
-        const count = connectedIds.length;
-        const childScale = overflow * 0.25;
+      const skinScale = entityScale * (1 + SKIN_GAP_RATIO);
+      const connected = graph[id] ?? [];
+
+      // Whenever ANY entity's skin crosses the boundary threshold,
+      // generate its connected entities using the exact same uniform zoom ratio
+      if (skinScale > BOUNDARY_SCALE && connected.length > 0) {
+        const count = connected.length;
+        const nextScale = entityScale * INNER_RATIO;
         const orbitDist = 0.48;
 
-        connectedIds.forEach((id, idx) => {
+        connected.forEach((nextId, idx) => {
           const angle = (idx / count) * Math.PI * 2;
-          list.push({
-            id,
-            x: Math.cos(angle) * orbitDist,
-            y: Math.sin(angle) * orbitDist,
-            z: 0,
-            scale: childScale,
-            hasContainer: true,
-          });
+          const nx = x + Math.cos(angle) * orbitDist * (entityScale / scaleRef.current);
+          const ny = y + Math.sin(angle) * orbitDist * (entityScale / scaleRef.current);
+          const nz = z;
+
+          generateFrom(list, nextId, nx, ny, nz, nextScale, true, depth + 1);
         });
       }
+    }
 
+    function updateEntities() {
+      const list: RenderEntity[] = [];
+      generateFrom(list, "universe", 0, 0, 0, scaleRef.current, false, 0);
       entitiesRef.current = list;
       frameId = requestAnimationFrame(updateEntities);
     }
 
     updateEntities();
     return () => cancelAnimationFrame(frameId);
-  }, [connectedIds]);
+  }, [graph]);
 
   return (
     <div className="grid h-screen w-screen grid-cols-2 overflow-hidden bg-[#f7f7f5]">
